@@ -41,7 +41,7 @@ services:
     restart: unless-stopped
 
   api:
-    image: churn-api:1.0
+    image: churn-api:1.2
 
     ports:
       - "127.0.0.1:8000:8000"

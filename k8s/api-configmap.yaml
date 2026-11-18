@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  name: churn-api-config
+
+data:
+  MLFLOW_TRACKING_URI: "http://host.docker.internal:5000"
+  LOG_LEVEL: "INFO"

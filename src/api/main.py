@@ -9,6 +9,15 @@ from fastapi import Request
 
 from src.api.schemas import CustomerInput, PredictionResponse
 
+from prometheus_client import make_asgi_app
+from src.api.metrics import PREDICTIONS, PREDICTION_PROBABILITY
+
+from time import perf_counter
+from fastapi import Request
+
+from src.api.metrics import HTTP_REQUESTS, HTTP_REQUEST_DURATION
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     mlflow.set_tracking_uri(
@@ -35,6 +44,42 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+metrics_app = make_asgi_app()
+app.mount("/metrics", metrics_app)
+
+
+@app.middleware("http")
+async def monitor_requests(request: Request, call_next):
+    path = request.url.path
+
+    if path in ("/metrics", "/metrics/", "/health"):
+        return await call_next(request)
+
+    start_time = perf_counter()
+    status_code = 500
+
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+
+    finally:
+        duration = perf_counter() - start_time
+
+        route = request.scope.get("route")
+        endpoint = getattr(route, "path", "unknown")
+
+        HTTP_REQUESTS.labels(
+            method=request.method,
+            endpoint=endpoint,
+            status_code=str(status_code),
+        ).inc()
+
+        HTTP_REQUEST_DURATION.labels(
+            method=request.method,
+            endpoint=endpoint,
+        ).observe(duration)
+
 
 @app.get("/health")
 def health():
@@ -58,6 +103,14 @@ def predict(customer: CustomerInput, request: Request):
 
     prediction = int(model.predict(X)[0])
     probability = float(model.predict_proba(X)[0, 1])
+
+    PREDICTIONS.labels(
+        predicted_class=str(int(prediction))
+    ).inc()
+
+    PREDICTION_PROBABILITY.observe(
+        float(probability)
+    )
 
     return PredictionResponse(
         prediction=prediction,
