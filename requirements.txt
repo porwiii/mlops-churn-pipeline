@@ -6,3 +6,4 @@ pandas
 pyarrow
 fastapi[standard]
 httpx
+prometheus-client
