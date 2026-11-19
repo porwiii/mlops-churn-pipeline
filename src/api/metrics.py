@@ -29,3 +29,24 @@ HTTP_REQUEST_DURATION = Histogram(
         0.1, 0.25, 0.5, 1.0, 2.5, 5.0
     ),
 )
+
+INPUT_MONTHLY_CHARGES = Histogram(
+    "ml_input_monthly_charges",
+    "Distribution of monthly charges",
+    buckets=(
+        20, 30, 40, 50, 60, 70,
+        80, 90, 100, 110, 120,
+    ),
+)
+
+INPUT_TENURE = Histogram(
+    "ml_input_tenure_months",
+    "Distribution of customer tenure",
+    buckets=(6, 12, 18, 24, 36, 48, 60, 72),
+)
+
+INPUT_CONTRACT = Counter(
+    "ml_input_contract_total",
+    "Number of observations by contract type",
+    ["contract_type"],
+)

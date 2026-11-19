@@ -10,12 +10,12 @@ from fastapi import Request
 from src.api.schemas import CustomerInput, PredictionResponse
 
 from prometheus_client import make_asgi_app
-from src.api.metrics import PREDICTIONS, PREDICTION_PROBABILITY
+from src.api.metrics import (PREDICTIONS, PREDICTION_PROBABILITY, 
+                             HTTP_REQUESTS, HTTP_REQUEST_DURATION, 
+                             INPUT_MONTHLY_CHARGES, INPUT_TENURE, INPUT_CONTRACT)
 
 from time import perf_counter
 from fastapi import Request
-
-from src.api.metrics import HTTP_REQUESTS, HTTP_REQUEST_DURATION
 
 
 @asynccontextmanager
@@ -97,6 +97,27 @@ def root():
 def predict(customer: CustomerInput, request: Request):
     # Convert validated Pydantic object into a DataFrame
     X = pd.DataFrame([customer.model_dump()])
+
+    INPUT_MONTHLY_CHARGES.observe(
+        customer.MonthlyCharges
+    )
+
+    INPUT_TENURE.observe(
+        customer.tenure
+    )
+
+    contract_type = customer.Contract
+
+    if contract_type not in (
+        "Month-to-month",
+        "One year",
+        "Two year",
+    ):
+        contract_type = "other"
+
+    INPUT_CONTRACT.labels(
+        contract_type=contract_type
+    ).inc()
 
     # Use the model loaded at application startup
     model = request.app.state.model
