@@ -48,3 +48,36 @@ def get_histogram(base_url, metric, buckets, window="5m"):
         raise ValueError("Invalid histogram counts")
 
     return np.maximum(counts, 0)
+
+def get_category_counts(
+    base_url,
+    metric,
+    label,
+    categories,
+    window="5m",
+):
+    query = (
+        f'sum by ({label}) ('
+        f'increase({metric}'
+        f'{{job="churn-api"}}[{window}]))'
+    )
+
+    results = query_prometheus(base_url, query)
+
+    if not results:
+        raise ValueError("No category metrics available")
+
+    counts_by_category = {
+        item["metric"][label]: float(item["value"][1])
+        for item in results
+    }
+
+    counts = np.array([
+        counts_by_category.get(category, 0.0)
+        for category in categories
+    ])
+
+    if not np.all(np.isfinite(counts)) or np.any(counts < 0):
+        raise ValueError("Invalid category counts")
+
+    return counts

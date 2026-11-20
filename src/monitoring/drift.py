@@ -52,6 +52,29 @@ MONTHLY_CHARGES_BUCKETS = (
     80, 90, 100, 110, 120,
 )
 
+TENURE_BUCKETS = (6, 12, 18, 24, 36, 48, 60, 72)
+
+CONTRACT_CATEGORIES = (
+    "Month-to-month",
+    "One year",
+    "Two year",
+    "other",
+)
+
+def create_category_counts(values, categories):
+    indices = {
+        category: i
+        for i, category in enumerate(categories)
+    }
+
+    counts = np.zeros(len(categories))
+
+    for value in values:
+        index = indices.get(value, indices["other"])
+        counts[index] += 1
+
+    return counts
+
 
 def create_histogram(values, buckets):
     values = np.asarray(values, dtype=float)

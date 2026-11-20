@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: drift-monitor
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: drift-monitor
+
+  template:
+    metadata:
+      labels:
+        app: drift-monitor
+
+    spec:
+      containers:
+        - name: drift-monitor
+          image: churn-drift-monitor:1.0
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - containerPort: 9101
+
+          env:
+            - name: PROMETHEUS_URL
+              value: "http://prometheus-service:9090"
+
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: 9101
+            periodSeconds: 10
+
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"

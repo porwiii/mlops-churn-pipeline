@@ -8,11 +8,35 @@ from prometheus_client import Gauge, start_http_server
 from src.monitoring.drift import (
     calculate_psi,
     create_histogram,
+    create_category_counts,
     MONTHLY_CHARGES_BUCKETS,
+    TENURE_BUCKETS,
+    CONTRACT_CATEGORIES,
 )
 
-from src.monitoring.prometheus import get_histogram
+from src.monitoring.prometheus import (
+    get_histogram,
+    get_category_counts,
+)
 
+FEATURES = {
+    "MonthlyCharges": {
+        "type": "numeric",
+        "metric": "ml_input_monthly_charges",
+        "buckets": MONTHLY_CHARGES_BUCKETS,
+    },
+    "tenure": {
+        "type": "numeric",
+        "metric": "ml_input_tenure_months",
+        "buckets": TENURE_BUCKETS,
+    },
+    "Contract": {
+        "type": "categorical",
+        "metric": "ml_input_contract_total",
+        "label": "contract_type",
+        "categories": CONTRACT_CATEGORIES,
+    },
+}
 
 PROMETHEUS_URL = os.getenv(
     "PROMETHEUS_URL",
@@ -48,53 +72,40 @@ DRIFT_VALID = Gauge(
 )
 
 
+
 def monitor_drift():
 
     df = pd.read_parquet(DATA_PATH)
+    reference = build_reference_distributions(df)
 
-    reference_counts = create_histogram(
-        df["MonthlyCharges"],
-        MONTHLY_CHARGES_BUCKETS,
-    )
+    for feature in FEATURES:
+        DRIFT_PSI.labels(feature=feature).set(float("nan"))
+        DRIFT_SAMPLE_COUNT.labels(feature=feature).set(float("nan"))
+        DRIFT_VALID.labels(feature=feature).set(0)
 
-    start_http_server(9101, addr="127.0.0.1")
-
-    feature = "MonthlyCharges"
-
-    psi_metric = DRIFT_PSI.labels(feature=feature)
-    count_metric = DRIFT_SAMPLE_COUNT.labels(feature=feature)
-    valid_metric = DRIFT_VALID.labels(feature=feature)
-
-    psi_metric.set(float("nan"))
-    count_metric.set(float("nan"))
-    valid_metric.set(0)
+    start_http_server(9101, addr="0.0.0.0")
 
     while True:
-        try:
-            current_counts = get_histogram(
-                PROMETHEUS_URL,
-                "ml_input_monthly_charges",
-                MONTHLY_CHARGES_BUCKETS,
-                window=WINDOW,
-            )
+        for feature, config in FEATURES.items():
 
-            sample_count = current_counts.sum()
+            psi_metric = DRIFT_PSI.labels(feature=feature)
+            count_metric = DRIFT_SAMPLE_COUNT.labels(feature=feature)
+            valid_metric = DRIFT_VALID.labels(feature=feature)
 
-            count_metric.set(sample_count)
+            try:
+                current = get_current_distribution(config)
+                sample_count = current.sum()
 
-            if sample_count < MIN_OBSERVATIONS:
-                psi_metric.set(float("nan"))
-                valid_metric.set(0)
+                count_metric.set(sample_count)
 
-                logger.info(
-                    "Insufficient observations: %.1f",
-                    sample_count,
-                )
+                if sample_count < MIN_OBSERVATIONS:
+                    psi_metric.set(float("nan"))
+                    valid_metric.set(0)
+                    continue
 
-            else:
                 psi = calculate_psi(
-                    reference_counts,
-                    current_counts,
+                    reference[feature],
+                    current,
                 )
 
                 psi_metric.set(psi)
@@ -107,14 +118,56 @@ def monitor_drift():
                     sample_count,
                 )
 
-        except Exception:
-            psi_metric.set(float("nan"))
-            count_metric.set(float("nan"))
-            valid_metric.set(0)
+            except Exception:
+                psi_metric.set(float("nan"))
+                count_metric.set(float("nan"))
+                valid_metric.set(0)
 
-            logger.exception("Drift calculation failed")
+                logger.exception(
+                    "Drift calculation failed for %s",
+                    feature,
+                )
 
         time.sleep(CHECK_INTERVAL)
+
+
+def build_reference_distributions(df):
+    distributions = {}
+
+    for feature, config in FEATURES.items():
+
+        if config["type"] == "numeric":
+            counts = create_histogram(
+                df[feature],
+                config["buckets"],
+            )
+        else:
+            counts = create_category_counts(
+                df[feature],
+                config["categories"],
+            )
+
+        distributions[feature] = counts
+
+    return distributions
+
+
+def get_current_distribution(config):
+    if config["type"] == "numeric":
+        return get_histogram(
+            PROMETHEUS_URL,
+            config["metric"],
+            config["buckets"],
+            window=WINDOW,
+        )
+
+    return get_category_counts(
+        PROMETHEUS_URL,
+        config["metric"],
+        config["label"],
+        config["categories"],
+        window=WINDOW,
+    )
 
 
 if __name__ == "__main__":
