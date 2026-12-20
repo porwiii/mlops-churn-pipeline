@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+images:
+  - name: churn-api
+    newName: ghcr.io/porwiii/mlops-churn-pipeline
+    newTag: sha-805f7c2e9b6d1faa7159d66a17d5b50fdf335ad3

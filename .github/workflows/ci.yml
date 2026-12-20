@@ -47,6 +47,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Validate Kubernetes manifests
+        run: |
+          kubectl kustomize k8s/overlays/local > /tmp/rendered.yaml
+          test -s /tmp/rendered.yaml
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 

@@ -1,27 +1,16 @@
+
 #!/usr/bin/env bash
 set -euo pipefail
 
-REGISTRY="ghcr.io/porwiii/mlops-churn-pipeline"
 CLUSTER="mlops"
 DEPLOYMENT="churn-api"
-CONTAINER="churn-api"
+OVERLAY="k8s/overlays/local"
 PLATFORM="linux/amd64"
 
-if [[ $# -ne 1 ]]; then
-    echo "Usage: $0 <full-commit-sha>"
-    exit 1
-fi
+# Run from the repository root.
+cd "$(dirname "$0")/.."
 
-SHA="$1"
-
-if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
-    echo "Error: expected a full 40-character commit SHA"
-    exit 1
-fi
-
-IMAGE="${REGISTRY}:sha-${SHA}"
-
-# Prevent accidental deployment to another cluster.
+# Validate Kubernetes context.
 CURRENT_CONTEXT=$(kubectl config current-context)
 
 if [[ "$CURRENT_CONTEXT" != "kind-${CLUSTER}" ]]; then
@@ -29,22 +18,30 @@ if [[ "$CURRENT_CONTEXT" != "kind-${CLUSTER}" ]]; then
     exit 1
 fi
 
-echo "Deploying: $IMAGE"
-echo "Cluster: $CLUSTER"
+# Read the image from the rendered Kustomize configuration.
+RENDERED=$(kubectl kustomize "$OVERLAY")
 
-# Download image built by GitHub Actions.
+IMAGE=$(printf '%s\n' "$RENDERED" |
+    awk '$1 == "image:" {print $2}')
+
+if [[ $(printf '%s\n' "$IMAGE" | wc -l | tr -d ' ') != "1" ||
+      "$IMAGE" != ghcr.io/porwiii/mlops-churn-pipeline:sha-* ]]; then
+    echo "Error: expected one versioned GHCR image"
+    exit 1
+fi
+
+echo "Deploying image: $IMAGE"
+
+# Download the image published by CI.
 docker pull --platform "$PLATFORM" "$IMAGE"
 
-# Work around kind/containerd multi-platform import issues.
-ARCHIVE=$(mktemp "${TMPDIR:-/tmp/}churn-api.XXXXXX.tar")
+# Create a temporary directory for the image archive.
+TEMP_DIR=$(mktemp -d)
+trap 'rm -rf "$TEMP_DIR"' EXIT
 
-cleanup() {
-    rm -f "$ARCHIVE"
-}
+ARCHIVE="$TEMP_DIR/image.tar"
 
-trap cleanup EXIT
-
-echo "Exporting image..."
+echo "Exporting Docker image..."
 docker image save \
     --platform "$PLATFORM" \
     --output "$ARCHIVE" \
@@ -53,25 +50,16 @@ docker image save \
 echo "Loading image into kind..."
 kind load image-archive "$ARCHIVE" --name "$CLUSTER"
 
-# Update the running Deployment.
-echo "Updating Kubernetes Deployment..."
-kubectl set image \
-    "deployment/${DEPLOYMENT}" \
-    "${CONTAINER}=${IMAGE}"
+echo "Applying Kustomize configuration..."
+kubectl apply -k "$OVERLAY"
 
 echo "Waiting for rollout..."
-if ! kubectl rollout status \
-    "deployment/${DEPLOYMENT}" \
-    --timeout=180s; then
+kubectl rollout status \
+    "deployment/$DEPLOYMENT" \
+    --timeout=180s
 
-    echo "Deployment failed or timed out."
-    echo "Inspect pods and consider rollback:"
-    echo "  kubectl get pods -l app=churn-api"
-    echo "  kubectl rollout undo deployment/churn-api"
-    exit 1
-fi
+echo "Deployment completed."
 
-echo "Deployment successful."
 kubectl get pods -l app=churn-api
 
 echo "Running image:"
