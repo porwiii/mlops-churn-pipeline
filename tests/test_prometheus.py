@@ -194,9 +194,15 @@ def test_get_histogram_clips_difference_within_tolerance(mock_query):
                      [10, 0, 30, 0], id="missing-categories"),
         pytest.param([("Month-to-month", "10"), ("other", "5"),
                       ("Unexpected", "100")],
-                     [10, 0, 0, 5], id="unexpected-category"),
+                     [10, 0, 0, 105], id="unexpected-category"),
         pytest.param([("Unexpected", "100")],
-                     [0, 0, 0, 0], id="only-unexpected-category"),
+                     [0, 0, 0, 100], id="only-unexpected-category"),
+        pytest.param([("Unexpected", "10"), ("other", "5"),
+                      ("Another unexpected", "20")],
+                     [0, 0, 0, 35], id="multiple-unexpected-categories"),
+        pytest.param([("Unexpected", "1.5"), ("other", "2.25"),
+                      ("Another unexpected", "0.5")],
+                     [0, 0, 0, 4.25], id="fractional-unexpected-counts"),
         pytest.param([("Month-to-month", "1.5"), ("One year", "2.25")],
                      [1.5, 2.25, 0, 0], id="fractional-counts"),
     ],
@@ -208,6 +214,35 @@ def test_get_category_counts(mock_query, samples, expected):
 
     assert isinstance(counts, np.ndarray)
     np.testing.assert_array_equal(counts, expected)
+    assert counts.sum() == pytest.approx(sum(float(count) for _, count in samples))
+
+
+@pytest.mark.parametrize(
+    "categories, samples, expected",
+    [
+        pytest.param(("Two year", "One year", "Month-to-month"),
+                     [("One year", "20"), ("Month-to-month", "10")],
+                     [0, 20, 10], id="known-categories-without-other"),
+        pytest.param(("other", "Month-to-month", "One year"),
+                     [("Unexpected", "30"), ("Month-to-month", "10")],
+                     [30, 10, 0], id="other-first"),
+    ],
+)
+def test_get_category_counts_custom_order(mock_query, categories, samples, expected):
+    mock_query.return_value = metric_results(CATEGORY_LABEL, samples)
+
+    counts = get_category_counts(BASE_URL, CATEGORY_METRIC, CATEGORY_LABEL, categories)
+
+    np.testing.assert_array_equal(counts, expected)
+
+
+def test_get_category_counts_unexpected_without_other(mock_query):
+    mock_query.return_value = metric_results(
+        CATEGORY_LABEL, [("One year", "20"), ("Unexpected", "10")]
+    )
+
+    with pytest.raises(ValueError, match="Unexpected category without an 'other' category"):
+        get_category_counts(BASE_URL, CATEGORY_METRIC, CATEGORY_LABEL, CATEGORIES[:-1])
 
 
 @pytest.mark.parametrize(
@@ -239,6 +274,28 @@ def test_get_category_counts_empty_response(mock_query):
 )
 def test_get_category_counts_invalid_counts(mock_query, count):
     mock_query.return_value = metric_results(CATEGORY_LABEL, [("One year", count)])
+
+    with pytest.raises(ValueError, match="Invalid category counts"):
+        get_category_counts(BASE_URL, CATEGORY_METRIC, CATEGORY_LABEL, CATEGORIES)
+
+
+@pytest.mark.parametrize(
+    "count", ["-1", "NaN", "+Inf", "-Inf"],
+    ids=["negative", "nan", "positive-infinity", "negative-infinity"],
+)
+def test_get_category_counts_invalid_unexpected_counts(mock_query, count):
+    mock_query.return_value = metric_results(
+        CATEGORY_LABEL, [("other", "100"), ("Unexpected", count)]
+    )
+
+    with pytest.raises(ValueError, match="Invalid category counts"):
+        get_category_counts(BASE_URL, CATEGORY_METRIC, CATEGORY_LABEL, CATEGORIES)
+
+
+def test_get_category_counts_aggregation_overflow(mock_query):
+    mock_query.return_value = metric_results(
+        CATEGORY_LABEL, [("other", "1e308"), ("Unexpected", "1e308")]
+    )
 
     with pytest.raises(ValueError, match="Invalid category counts"):
         get_category_counts(BASE_URL, CATEGORY_METRIC, CATEGORY_LABEL, CATEGORIES)
