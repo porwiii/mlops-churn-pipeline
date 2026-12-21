@@ -93,13 +93,19 @@ def histogram_response(buckets, first_count, overflow_count):
     return prometheus_response(results)
 
 
-def category_response(first_count, other_count):
-    return prometheus_response([
+def category_response(first_count, other_count, unexpected_count=None):
+    results = [
         {"metric": {"contract_type": "Month-to-month"},
          "value": [1700000000, str(first_count)]},
         {"metric": {"contract_type": "other"},
          "value": [1700000000, str(other_count)]},
-    ])
+    ]
+    if unexpected_count is not None:
+        results.append({
+            "metric": {"contract_type": "Unexpected contract"},
+            "value": [1700000000, str(unexpected_count)],
+        })
+    return prometheus_response(results)
 
 
 def cycle_responses(first_count, last_count):
@@ -196,6 +202,50 @@ def test_monitoring_cycle_handles_empty_category_response(registry, reference, m
         histogram_response(MONTHLY_CHARGES_BUCKETS, 50, 50),
         histogram_response(TENURE_BUCKETS, 60, 60),
         prometheus_response([]),
+    ]
+
+    drift_monitor.run_monitoring_cycle(reference)
+
+    assert_metrics(registry, "MonthlyCharges", 0.0, 100, 1)
+    assert_metrics(registry, "tenure", 0.0, 120, 1)
+    assert_metrics(registry, "Contract", float("nan"), float("nan"), 0)
+    assert mock_get.call_args_list == expected_requests()
+
+
+@pytest.mark.parametrize(
+    "first_count, other_count, unexpected_count, expected_psi, valid",
+    [
+        pytest.param(50, 10, 40, 0.0, 1, id="matching-at-minimum-observations"),
+        pytest.param(10, 5, 85, 0.87889, 1, id="significant-drift"),
+        pytest.param(49, 10, 40, float("nan"), 0, id="below-minimum-observations"),
+    ],
+)
+def test_monitoring_cycle_aggregates_unexpected_categories(
+    registry, reference, mock_get, first_count, other_count, unexpected_count,
+    expected_psi, valid,
+):
+    mock_get.side_effect = [
+        histogram_response(MONTHLY_CHARGES_BUCKETS, 50, 50),
+        histogram_response(TENURE_BUCKETS, 60, 60),
+        category_response(first_count, other_count, unexpected_count),
+    ]
+
+    drift_monitor.run_monitoring_cycle(reference)
+
+    assert_metrics(registry, "MonthlyCharges", 0.0, 100, 1)
+    assert_metrics(registry, "tenure", 0.0, 120, 1)
+    assert_metrics(
+        registry, "Contract", expected_psi,
+        first_count + other_count + unexpected_count, valid,
+    )
+    assert mock_get.call_args_list == expected_requests()
+
+
+def test_monitoring_cycle_rejects_invalid_unexpected_count(registry, reference, mock_get):
+    mock_get.side_effect = [
+        histogram_response(MONTHLY_CHARGES_BUCKETS, 50, 50),
+        histogram_response(TENURE_BUCKETS, 60, 60),
+        category_response(50, 100, -1),
     ]
 
     drift_monitor.run_monitoring_cycle(reference)
