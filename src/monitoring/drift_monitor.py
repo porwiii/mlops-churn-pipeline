@@ -86,49 +86,52 @@ def monitor_drift():
     start_http_server(9101, addr="0.0.0.0")
 
     while True:
-        for feature, config in FEATURES.items():
-
-            psi_metric = DRIFT_PSI.labels(feature=feature)
-            count_metric = DRIFT_SAMPLE_COUNT.labels(feature=feature)
-            valid_metric = DRIFT_VALID.labels(feature=feature)
-
-            try:
-                current = get_current_distribution(config)
-                sample_count = current.sum()
-
-                count_metric.set(sample_count)
-
-                if sample_count < MIN_OBSERVATIONS:
-                    psi_metric.set(float("nan"))
-                    valid_metric.set(0)
-                    continue
-
-                psi = calculate_psi(
-                    reference[feature],
-                    current,
-                )
-
-                psi_metric.set(psi)
-                valid_metric.set(1)
-
-                logger.info(
-                    "%s: PSI=%.4f, observations=%.1f",
-                    feature,
-                    psi,
-                    sample_count,
-                )
-
-            except Exception:
-                psi_metric.set(float("nan"))
-                count_metric.set(float("nan"))
-                valid_metric.set(0)
-
-                logger.exception(
-                    "Drift calculation failed for %s",
-                    feature,
-                )
-
+        run_monitoring_cycle(reference)
         time.sleep(CHECK_INTERVAL)
+
+
+def run_monitoring_cycle(reference):
+    for feature, config in FEATURES.items():
+
+        psi_metric = DRIFT_PSI.labels(feature=feature)
+        count_metric = DRIFT_SAMPLE_COUNT.labels(feature=feature)
+        valid_metric = DRIFT_VALID.labels(feature=feature)
+
+        try:
+            current = get_current_distribution(config)
+            sample_count = current.sum()
+
+            count_metric.set(sample_count)
+
+            if sample_count < MIN_OBSERVATIONS:
+                psi_metric.set(float("nan"))
+                valid_metric.set(0)
+                continue
+
+            psi = calculate_psi(
+                reference[feature],
+                current,
+            )
+
+            psi_metric.set(psi)
+            valid_metric.set(1)
+
+            logger.info(
+                "%s: PSI=%.4f, observations=%.1f",
+                feature,
+                psi,
+                sample_count,
+            )
+
+        except Exception:
+            psi_metric.set(float("nan"))
+            count_metric.set(float("nan"))
+            valid_metric.set(0)
+
+            logger.exception(
+                "Drift calculation failed for %s",
+                feature,
+            )
 
 
 def build_reference_distributions(df):
