@@ -73,6 +73,8 @@ The DAG registers before checking for an existing run, so it can create duplicat
 
 Use Docker, kind and kubectl with a disposable cluster named `mlops`, context `kind-mlops` and the default namespace. Pods must reach the host MLflow server at `host.docker.internal:5000` with a champion available. Check the context and rendered image first.
 
+If the cluster does not exist, create it with `kind create cluster --name mlops`. Keep MLflow running throughout the demonstration (`docker compose up -d --wait mlflow` if it was stopped). Stop any host or Compose API using port 8000 before port forwarding.
+
 ```bash
 kubectl config current-context
 kubectl kustomize k8s/overlays/local
@@ -104,3 +106,15 @@ kubectl port-forward service/grafana-service 3000:3000
 Check Prometheus targets on port 9090 for `churn-api` and `drift-monitor`. In Grafana on port 3000, configure Prometheus at `http://prometheus-service:9090` and import [API performance](../monitoring/grafana/dashboards/api-performance.json) and [ML monitoring](../monitoring/grafana/dashboards/ml-monitoring.json). Check the data source mappings after import.
 
 The [monitor](../src/monitoring/drift_monitor.py) checks every 30 seconds. It computes Population Stability Index (PSI) for monthly charges, tenure and contract using five minutes of aggregated Prometheus observations. Unexpected contract categories count toward `other`. Below 100 observations per feature, PSI is unavailable (NaN), not evidence of zero drift.
+
+### Run the drift demonstration
+
+Keep the API, Prometheus and Grafana port forwards running and verify `model_loaded: true` at `http://127.0.0.1:8000/health`. Check that the Prometheus targets are up at `http://127.0.0.1:9090/targets`. Once traffic begins, allow at least two scrapes of the resulting series so counter increases can be calculated.
+
+The [drift monitoring demonstration](../README.md#drift-monitoring-demonstration) uses the local processed dataset and defaults to `http://127.0.0.1:8000/predict`, matching the API forward, the host API and Compose. If you choose a different local port for forwarding, supply the matching full endpoint. For example, run `kubectl port-forward service/churn-api-service 8001:80` in a separate terminal. Then run the simulator against that endpoint.
+
+```bash
+python scripts/simulate_traffic.py --api-url http://127.0.0.1:8001/predict --mode normal
+```
+
+Review the sample count and validity alongside PSI in the ML monitoring dashboard. Wait for a complete five-minute window of the new traffic population before comparing consecutive scenarios. If needed, adjust the request rate and duration to maintain at least 100 observations per feature in that window.

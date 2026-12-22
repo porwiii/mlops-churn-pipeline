@@ -6,14 +6,15 @@ import requests
 import argparse
 
 
-API_URL = "http://localhost:8001/predict"
+API_URL = "http://127.0.0.1:8000/predict"
 DATA_PATH = "data/processed/churn"
 
 
 def simulate_traffic(
     n_requests=100,
     interval=1.0,
-    mode="normal"):
+    mode="normal",
+    api_url=API_URL):
 
     df = pd.read_parquet(DATA_PATH)
 
@@ -31,7 +32,7 @@ def simulate_traffic(
 
         try:
             response = requests.post(
-                API_URL,
+                api_url,
                 json=payload,
                 timeout=10,
             )
@@ -86,10 +87,17 @@ if __name__ == "__main__":
         default=1.0,
     )
 
+    parser.add_argument(
+        "--api-url",
+        default=API_URL,
+        help="Full prediction endpoint URL",
+    )
+
     args = parser.parse_args()
 
     simulate_traffic(
         n_requests=args.n_requests,
         interval=args.interval,
         mode=args.mode,
+        api_url=args.api_url,
     )
